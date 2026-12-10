@@ -105,6 +105,7 @@ import {
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
+  firstUnreadTimelineRowId,
   liveAnswerPreview,
   type MessagesTimelineRow,
   type TimelineLatestRun,
@@ -297,6 +298,8 @@ interface MessagesTimelineProps {
   turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   routeThreadKey: string;
   displayThreadKey?: string;
+  /** The shown thread's visit watermark; the list opens at the first agent output after it. */
+  lastVisitedAt?: string | undefined;
   /** Off where another region already speaks the thread's status, like a subagent's bar. */
   announceTurnStatus?: boolean;
   onOpenToolDiff?: (target: ToolCallDiffTarget) => void;
@@ -433,6 +436,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   turnDiffSummaries,
   routeThreadKey,
   displayThreadKey,
+  lastVisitedAt,
   announceTurnStatus = true,
   onOpenToolDiff,
   onOpenThread,
@@ -486,10 +490,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [keyExtractor] = useState(createTimelineKeyExtractor);
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
-  // announces its own navigation (threadFindStore's announceOpening).
+  // announces its own navigation (threadFindStore's announceOpening). So is the
+  // visit watermark, which showing the thread advances.
   const [listState, setListState] = useState(() => ({
     ...timelineListStateFor(listIdentityKey),
     findOpenAtOpening: findOpen,
+    openedAfterVisit: lastVisitedAt,
+    unreadRowId: undefined as string | null | undefined,
   }));
   const [expandedRunIds, setExpandedRunIds] = useState<ReadonlySet<RunId>>(
     () => listState.rememberedPosition?.disclosures?.runs ?? new Set(),
@@ -526,6 +533,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       rememberedPosition,
       workGroupViewState,
       findOpenAtOpening: findOpen,
+      openedAfterVisit: lastVisitedAt,
+      unreadRowId: undefined,
     });
     setPositionedThreadKey(null);
     setSettlingListIdentity(listIdentityKey);
@@ -816,6 +825,32 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const runs = useStableHandoffRuns(runsProp);
   const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
+  // Decided once per opening, when the rows arrive. A saved position mid-history
+  // wins; otherwise the thread opens at its first unread row instead of its end.
+  if (!identityChanged && listState.unreadRowId === undefined && rows.length > 0) {
+    const visitedAt = listState.openedAfterVisit ?? lastVisitedAt;
+    const firstUnreadRowId =
+      visitedAt === undefined || listState.rememberedPosition?.atEnd === false
+        ? null
+        : firstUnreadTimelineRowId(rows, visitedAt);
+    setListState({
+      ...listState,
+      unreadRowId: firstUnreadRowId,
+      ...(firstUnreadRowId === null
+        ? {}
+        : {
+            rememberedPosition: {
+              ...listState.rememberedPosition,
+              rowId: firstUnreadRowId,
+              offsetWithinRow: -CHAT_TIMELINE_ANCHOR_OFFSET,
+              scrollOffset: 0,
+              atEnd: false,
+            },
+          }),
+    });
+    if (firstUnreadRowId !== null) setPositionedThreadKey(null);
+  }
+  const unreadRowId = identityChanged ? null : (listState.unreadRowId ?? null);
   const restoreRowIndex =
     restoringThreadPosition && rememberedPosition?.atEnd === false
       ? rows.findIndex((row) => row.id === rememberedPosition.rowId)
@@ -1628,6 +1663,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
         onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
         onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
       >
+        {item.id === unreadRowId ? (
+          <div className="chat-content-lane">
+            <TimelineSystemDivider
+              label={gt({ context: "divider label above the first unread message" })`New`}
+            />
+          </div>
+        ) : null}
         <div
           ref={observeLaneWidth}
           // An HTML preview can run wider than this lane, which stays the chat column's width.
@@ -1647,6 +1689,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     sharedState,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
+    unreadRowId,
   };
   const timelineListFooter = (
     <TimelineListFooter

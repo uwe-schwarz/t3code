@@ -3189,3 +3189,19 @@ export function sameRowsInput(
   }
   return Object.keys(left).length === Object.keys(right).length;
 }
+
+/** The first row of agent output newer than the user's last visit; the user's own messages were read. */
+export function firstUnreadTimelineRowId(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  lastVisitedAt: string,
+): string | null {
+  const lastVisitedAtMs = Date.parse(lastVisitedAt);
+  if (Number.isNaN(lastVisitedAtMs)) return null;
+  const row = rows.find(
+    (candidate) =>
+      candidate.createdAt !== null &&
+      !(candidate.kind === "message" && candidate.message.role === "user") &&
+      Date.parse(candidate.createdAt) > lastVisitedAtMs,
+  );
+  return row?.id ?? null;
+}
