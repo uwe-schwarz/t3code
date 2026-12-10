@@ -834,9 +834,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     scrollOffset: 0,
     atEnd: false,
   });
-  // Decided once per opening, when the rows arrive. A saved position mid-history
-  // keeps its place; otherwise the thread opens at its first unread row.
-  if (!identityChanged && listState.unreadRowId === undefined && rows.length > 0) {
+  // Decided once per opening, when the live rows arrive: a thread switch first
+  // shows the cached copy from the last visit, which lacks the unread output.
+  // A saved position mid-history keeps its place; otherwise the thread opens at
+  // its first unread row.
+  if (!identityChanged && listState.unreadRowId === undefined && !syncing && rows.length > 0) {
     const visitedAt = listState.openedAfterVisit ?? lastVisitedAt;
     const firstUnreadRowId =
       visitedAt === undefined ? null : firstUnreadTimelineRowId(rows, visitedAt);
@@ -857,7 +859,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // from before the return, which the visit tracker advances on the same event.
   const ownerWindow = useOwnerWindow();
   const markReturn = useEffectEvent((leftAtMs: number) => {
-    if (lastVisitedAt === undefined) return;
+    // Before the opening is decided, the opening covers the time away.
+    if (lastVisitedAt === undefined || listState.unreadRowId === undefined) return;
     const awaySince = new Date(Math.max(Date.parse(lastVisitedAt), leftAtMs)).toISOString();
     const firstUnreadRowId = firstUnreadTimelineRowId(rows, awaySince);
     if (firstUnreadRowId === null) return;
