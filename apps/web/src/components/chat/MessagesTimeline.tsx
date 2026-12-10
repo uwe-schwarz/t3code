@@ -52,6 +52,8 @@ const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
+import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import {
   memo,
   use,
@@ -825,32 +827,73 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const runs = useStableHandoffRuns(runsProp);
   const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
+  const atUnreadRow = (position: typeof rememberedPosition, rowId: string) => ({
+    ...position,
+    rowId,
+    offsetWithinRow: -CHAT_TIMELINE_ANCHOR_OFFSET,
+    scrollOffset: 0,
+    atEnd: false,
+  });
   // Decided once per opening, when the rows arrive. A saved position mid-history
-  // wins; otherwise the thread opens at its first unread row instead of its end.
+  // keeps its place; otherwise the thread opens at its first unread row.
   if (!identityChanged && listState.unreadRowId === undefined && rows.length > 0) {
     const visitedAt = listState.openedAfterVisit ?? lastVisitedAt;
     const firstUnreadRowId =
-      visitedAt === undefined || listState.rememberedPosition?.atEnd === false
-        ? null
-        : firstUnreadTimelineRowId(rows, visitedAt);
+      visitedAt === undefined ? null : firstUnreadTimelineRowId(rows, visitedAt);
+    const opensAtUnread =
+      firstUnreadRowId !== null && listState.rememberedPosition?.atEnd !== false;
     setListState({
       ...listState,
       unreadRowId: firstUnreadRowId,
-      ...(firstUnreadRowId === null
-        ? {}
-        : {
-            rememberedPosition: {
-              ...listState.rememberedPosition,
-              rowId: firstUnreadRowId,
-              offsetWithinRow: -CHAT_TIMELINE_ANCHOR_OFFSET,
-              scrollOffset: 0,
-              atEnd: false,
-            },
-          }),
+      ...(opensAtUnread
+        ? { rememberedPosition: atUnreadRow(listState.rememberedPosition, firstUnreadRowId) }
+        : {}),
     });
-    if (firstUnreadRowId !== null) setPositionedThreadKey(null);
+    if (opensAtUnread) setPositionedThreadKey(null);
   }
   const unreadRowId = identityChanged ? null : (listState.unreadRowId ?? null);
+  // Coming back to a window that kept showing this thread counts as opening it:
+  // output from while the user was away gets the divider. Reads the watermark
+  // from before the return, which the visit tracker advances on the same event.
+  const ownerWindow = useOwnerWindow();
+  const markReturn = useEffectEvent((leftAtMs: number) => {
+    if (lastVisitedAt === undefined) return;
+    const awaySince = new Date(Math.max(Date.parse(lastVisitedAt), leftAtMs)).toISOString();
+    const firstUnreadRowId = firstUnreadTimelineRowId(rows, awaySince);
+    if (firstUnreadRowId === null) return;
+    const following = listRef.current?.getState?.().isFollowingEnd === true;
+    setListState((state) =>
+      state.identity !== listIdentityKey
+        ? state
+        : {
+            ...state,
+            unreadRowId: firstUnreadRowId,
+            ...(following
+              ? { rememberedPosition: atUnreadRow(state.rememberedPosition, firstUnreadRowId) }
+              : {}),
+          },
+    );
+    if (following) setPositionedThreadKey(null);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the window's focus and visibility, which React does not own
+  useEffect(() => {
+    const isViewed = () => {
+      const activity = getDocumentActivity(ownerWindow);
+      return activity.visible && activity.focused;
+    };
+    // Mounted unseen: the opening already measured from the watermark alone.
+    let leftAtMs: number | null = isViewed() ? null : 0;
+    return subscribeDocumentActivity(() => {
+      if (!isViewed()) {
+        leftAtMs ??= Date.now();
+        return;
+      }
+      if (leftAtMs === null) return;
+      const left = leftAtMs;
+      leftAtMs = null;
+      markReturn(left);
+    }, ownerWindow);
+  }, [ownerWindow]);
   const restoreRowIndex =
     restoringThreadPosition && rememberedPosition?.atEnd === false
       ? rows.findIndex((row) => row.id === rememberedPosition.rowId)
