@@ -689,6 +689,8 @@ type SidebarThreadRowProps = {
   dragInGroup?: boolean | null | undefined;
   /** Outline rows: the open thread is in this group. */
   activeGroup?: boolean | undefined;
+  /** Bot group rows: draw a square tile of this icon instead, for the group's grid. */
+  tileIconUrl?: string | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
@@ -1774,6 +1776,74 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     reservesWrappedTitle: titleWraps && !titleGrows,
   })}rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
+
+  if (props.tileIconUrl !== undefined) {
+    return (
+      <li
+        data-thread-item={threadKey}
+        data-sidebar-section={props.section}
+        {...sortableRootProps}
+        {...(fileDropHandlers ?? {})}
+        className={cn(
+          "min-w-0 list-none",
+          sortable?.isDragging && "relative z-20",
+          props.followsGroupDrag && "z-20",
+        )}
+      >
+        <ThreadHoverCardTrigger
+          card={detailsTooltip}
+          disabled={snoozeMenuOpen || sortable?.isDragging || props.preview}
+          render={
+            <div
+              ref={rowRef}
+              role="button"
+              tabIndex={0}
+              data-sidebar-row={threadKey}
+              data-sidebar-parent={props.navigationParent}
+              aria-label={accessibility.label}
+              aria-current={accessibility.current}
+              data-testid="sidebar-row-tile"
+              className={cn(rowSurfaceClassName, "block aspect-square p-1")}
+              onClick={handleClick}
+              onPointerEnter={intentPrefetch.onPointerEnter}
+              onPointerLeave={intentPrefetch.onPointerLeave}
+              onPointerDown={intentPrefetch.onPointerDown}
+              onKeyDown={handleKeyDown}
+              onContextMenu={handleContextMenu}
+            />
+          }
+        >
+          <img
+            src={props.tileIconUrl}
+            alt=""
+            draggable={false}
+            decoding="async"
+            className="size-full rounded-sm object-cover"
+          />
+          {pendingSync || topStatus ? (
+            <span
+              aria-hidden
+              className={cn(
+                "pointer-events-none absolute end-0.5 top-0.5 flex size-4.5 items-center justify-center rounded-full bg-sidebar shadow-sm ring-1 ring-sidebar-border",
+                topStatus?.className,
+              )}
+            >
+              {topStatus ? (
+                <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
+              ) : (
+                <CircleDashedIcon className="size-3.5 text-muted-foreground" />
+              )}
+            </span>
+          ) : null}
+          {jumpHintLabel ? (
+            <span className="pointer-events-none absolute end-0.5 bottom-0.5">
+              <JumpHintBadge label={jumpHintLabel} />
+            </span>
+          ) : null}
+        </ThreadHoverCardTrigger>
+      </li>
+    );
+  }
 
   if (variant !== "card") {
     const outline = variant === "outline";

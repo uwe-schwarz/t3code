@@ -298,6 +298,7 @@ import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
+import { botIconUrl, isBotGridGroup, useBotIcons } from "./sidebar/sidebarBotGrid";
 import {
   SidebarDragBoundary,
   SidebarSectionHeader,
@@ -971,6 +972,7 @@ function readRouteThreadKey(router: AnyRouter): string | null {
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
+  const botIcons = useBotIcons();
   const {
     projects,
     serverConfigs,
@@ -3719,6 +3721,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
+                      // A bot group's icon tile instead of a row.
+                      tileIconUrl?: string,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3740,7 +3744,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           key={threadKey}
                           sortableId={threadKey}
                           contextDrag={isContextDrag}
+                          tileIconUrl={tileIconUrl}
                           sortableDisabled={
+                            tileIconUrl !== undefined ||
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
@@ -3864,7 +3870,57 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
+                    // Consecutive tiles of one bot group share a grid row under its heading.
+                    let botGrid = null as {
+                      key: string;
+                      section: SidebarSection;
+                      tiles: ReactNode[];
+                    } | null;
+                    const flushBotGrid = () => {
+                      if (botGrid === null) return;
+                      items.push(
+                        <li
+                          key={`bot-grid:${botGrid.key}`}
+                          data-sidebar-section={botGrid.section}
+                          className="relative list-none py-0.5 ps-5"
+                        >
+                          <span
+                            aria-hidden
+                            className="pointer-events-none absolute start-3 -top-px bottom-3 w-2 rounded-es border-s border-b border-current text-sidebar-foreground opacity-20"
+                          />
+                          <ul role="presentation" className="grid grid-cols-4 gap-1">
+                            {botGrid.tiles}
+                          </ul>
+                        </li>,
+                      );
+                      botGrid = null;
+                    };
                     for (const item of sidebarListItems) {
+                      if (item.kind === "thread" && item.group !== undefined) {
+                        // A collapsed group's hidden rows draw nothing, so they don't split its grid.
+                        if (item.hidden) continue;
+                        const thread = threadByKey.get(item.key)!;
+                        const outline = outlines.get(item.key);
+                        const tileIconUrl =
+                          outline !== undefined &&
+                          (item.section === "active" || item.section === "pinned") &&
+                          !(projectFolders !== null && item.section === "active") &&
+                          renamingThreadKey !== item.key &&
+                          isBotGridGroup(outline.group.name)
+                            ? botIconUrl(thread.title, botIcons)
+                            : null;
+                        if (outline !== undefined && tileIconUrl !== null) {
+                          if (botGrid?.key !== outline.id) {
+                            flushBotGrid();
+                            botGrid = { key: outline.id, section: item.section, tiles: [] };
+                          }
+                          botGrid.tiles.push(
+                            renderThreadRow(thread, item.section, undefined, tileIconUrl),
+                          );
+                          continue;
+                        }
+                      }
+                      flushBotGrid();
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
                         if (!outline) continue;
@@ -4119,6 +4175,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           break;
                       }
                     }
+                    flushBotGrid();
                     return items;
                   })()}
                   {settledShelfExpanded && hiddenSettledCount > 0 ? (
